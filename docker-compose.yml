@@ -1,0 +1,114 @@
+# Task Manager: four containers, two networks, two volumes.
+# Start everything with:  docker compose up -d --build
+name: taskmanager
+
+services:
+  # Nginx: serves the Vue app and forwards /api requests to the backend.
+  # The only container with a port published to the host.
+  frontend:
+    build: ./frontend
+    image: taskmanager-frontend:1.0
+    ports:
+      - "${APP_PORT:-8080}:80"
+    networks:
+      - public
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # Node.js + Express REST API. Sits on both networks: it receives requests
+  # from the frontend on "public" and talks to PostgreSQL on "data".
+  # No published ports, so the host cannot reach it directly.
+  backend:
+    build: ./backend
+    image: taskmanager-backend:1.0
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${POSTGRES_USER:-taskmanager}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-taskmanager}
+    networks:
+      - public
+      - data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # PostgreSQL. Only on the internal "data" network. Its files live in the
+  # named volume "pgdata", so they survive removing the container.
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-taskmanager}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-taskmanager}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Schema + example tasks, run once on the first start (empty volume).
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - data
+    healthcheck:
+      # -h 127.0.0.1 checks over TCP. During the first start PostgreSQL runs a
+      # temporary server for init.sql that listens only on a local socket, so
+      # this check turns healthy only once the real server accepts connections.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # Makes a pg_dump of the database into the "backups" volume on a schedule.
+  # Only on the "data" network: it needs the database and nothing else.
+  backup:
+    build: ./backup
+    image: taskmanager-backup:1.0
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-taskmanager}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-taskmanager}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-3600}
+      BACKUP_KEEP: ${BACKUP_KEEP:-24}
+    volumes:
+      - backups:/backups
+    networks:
+      - data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+networks:
+  # frontend <-> backend
+  public:
+    driver: bridge
+  # backend <-> db <-> backup. "internal: true" removes the route to the
+  # outside world: containers here cannot reach the internet or the host.
+  data:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata:   # PostgreSQL data files
+  backups:  # pg_dump files made by the backup service

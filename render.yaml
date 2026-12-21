@@ -1,0 +1,48 @@
+databases:
+  - name: taskmanager-db
+    databaseName: taskmanager
+    user: taskmanager
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "17"
+
+services:
+  - type: web
+    name: taskmanager-backend
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    envVars:
+      - key: PGHOST
+        fromDatabase:
+          name: taskmanager-db
+          property: host
+      - key: PGPORT
+        fromDatabase:
+          name: taskmanager-db
+          property: port
+      - key: PGUSER
+        fromDatabase:
+          name: taskmanager-db
+          property: user
+      - key: PGPASSWORD
+        fromDatabase:
+          name: taskmanager-db
+          property: password
+      - key: PGDATABASE
+        fromDatabase:
+          name: taskmanager-db
+          property: database
+
+  - type: web
+    name: taskmanager-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

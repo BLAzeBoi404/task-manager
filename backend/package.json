@@ -1,0 +1,17 @@
+{
+  "name": "taskmanager-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "REST API for the task manager (Express + PostgreSQL)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  }
+}
